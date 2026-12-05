@@ -71,7 +71,8 @@ createApp({
       <p class="sub">{{user.display_name}} · {{user.role}}</p>
       <button class="nav-btn" :class="{active: tab==='dash'}" @click="setTab('dash')">总览</button>
       <button class="nav-btn" :class="{active: tab==='blank'}" @click="setTab('blank')">冲坯登记</button>
-      <button class="nav-btn" :class="{active: tab==='float'}" @click="setTab('float')">浮选封存</button>
+      <button class="nav-btn" :class="{active: tab==='float-lane'}" @click="setTab('float-lane')">浮选液位</button>
+      <button class="nav-btn" :class="{active: tab==='float'}" @click="setTab('float')">密度封存</button>
       <button class="nav-btn" :class="{active: tab==='aperture'}" @click="setTab('aperture')">孔径检选</button>
       <button class="nav-btn" :class="{active: tab==='steam'}" @click="setTab('steam')">蒸煮消毒</button>
       <button class="nav-btn" :class="{active: tab==='stack'}" @click="setTab('stack')">成品垛位</button>
@@ -90,6 +91,7 @@ createApp({
         <p style="margin-top:.5rem;font-size:.85rem;color:#5a6b60">主链：冲坯 → 浮选封存 → 孔径检选 → 蒸煮消毒 → 成品垛位 → 出库扣粒</p>
       </div>
       <ViewBlankDesk v-if="tab==='blank'" :can-write="canWrite" />
+      <ViewFloatLane v-if="tab==='float-lane'" :can-write="canWrite" />
       <ViewFloatSeal v-if="tab==='float'" :can-write="canWrite" />
       <ViewApertureDesk v-if="tab==='aperture'" :can-write="canWrite" />
       <ViewSteamDesk v-if="tab==='steam'" :can-write="canWrite" />
@@ -101,6 +103,7 @@ createApp({
   `,
 })
   .component("ViewBlankDesk", ViewBlankDesk)
+  .component("ViewFloatLane", ViewFloatLane)
   .component("ViewFloatSeal", ViewFloatSeal)
   .component("ViewApertureDesk", ViewApertureDesk)
   .component("ViewSteamDesk", ViewSteamDesk)

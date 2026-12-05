@@ -23,6 +23,7 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(str(p), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 8000")
     return conn
 
 
@@ -165,12 +166,72 @@ CREATE TABLE IF NOT EXISTS policy_audit (
   at TEXT NOT NULL
 );
 
+-- corkfloat-01：浮选液位子系统（液位采样 / 达线证明 / 液位曲线 / 三灯台账）
+CREATE TABLE IF NOT EXISTS float_level_samples (
+  id INTEGER PRIMARY KEY,
+  run_id INTEGER NOT NULL REFERENCES float_runs(id),
+  seq INTEGER NOT NULL DEFAULT 1,
+  level_mm REAL NOT NULL,
+  source TEXT NOT NULL DEFAULT 'manual',
+  sampled_at TEXT NOT NULL,
+  operator TEXT DEFAULT '',
+  note TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS float_level_proofs (
+  id INTEGER PRIMARY KEY,
+  proof_code TEXT NOT NULL UNIQUE,
+  run_id INTEGER NOT NULL REFERENCES float_runs(id),
+  tank_id INTEGER NOT NULL REFERENCES float_tanks(id),
+  level_mm REAL NOT NULL,
+  line_mm REAL NOT NULL,
+  reached INTEGER NOT NULL DEFAULT 1,
+  source TEXT NOT NULL DEFAULT 'manual',
+  lamp_on INTEGER NOT NULL DEFAULT 0,
+  evidence_count INTEGER NOT NULL DEFAULT 0,
+  valid INTEGER NOT NULL DEFAULT 1,
+  issued_by TEXT NOT NULL DEFAULT '',
+  issued_at TEXT NOT NULL,
+  note TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS float_level_curves (
+  id INTEGER PRIMARY KEY,
+  curve_code TEXT NOT NULL UNIQUE,
+  run_id INTEGER NOT NULL REFERENCES float_runs(id),
+  point_count INTEGER NOT NULL DEFAULT 0,
+  start_mm REAL NOT NULL DEFAULT 0,
+  end_mm REAL NOT NULL DEFAULT 0,
+  line_mm REAL NOT NULL DEFAULT 0,
+  closed INTEGER NOT NULL DEFAULT 0,
+  closed_at TEXT DEFAULT '',
+  closed_by TEXT DEFAULT '',
+  note TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS cf01_red_lights (
+  id INTEGER PRIMARY KEY,
+  light_code TEXT NOT NULL,
+  service TEXT NOT NULL,
+  ref_key TEXT NOT NULL DEFAULT '',
+  actor TEXT NOT NULL DEFAULT '',
+  detail TEXT DEFAULT '',
+  at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_blanks_status ON cork_blanks(status);
 CREATE INDEX IF NOT EXISTS idx_seals_blank ON float_seals(blank_id, sealed);
 CREATE INDEX IF NOT EXISTS idx_aperture_blank ON aperture_picks(blank_id, mode);
 CREATE INDEX IF NOT EXISTS idx_steam_blank ON steam_batches(blank_id, closed);
 CREATE INDEX IF NOT EXISTS idx_stacks_blank ON finish_stacks(blank_id);
 CREATE INDEX IF NOT EXISTS idx_ship_stack ON ship_orders(stack_id);
+CREATE INDEX IF NOT EXISTS idx_level_samples_run ON float_level_samples(run_id, seq);
+CREATE INDEX IF NOT EXISTS idx_level_proofs_run ON float_level_proofs(run_id, valid);
+CREATE INDEX IF NOT EXISTS idx_level_curves_run ON float_level_curves(run_id, closed);
+CREATE INDEX IF NOT EXISTS idx_cf01_red_code ON cf01_red_lights(light_code, ref_key);
+-- 互斥不变量：一个浮选运行至多一个正式密度点（竞态兜底）
+CREATE UNIQUE INDEX IF NOT EXISTS ux_cf01_seal_one_formal_per_run
+  ON float_seals(run_id) WHERE sealed = 1;
 """
 
 
@@ -179,6 +240,20 @@ def _migrate_extras(conn: sqlite3.Connection) -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(cork_blanks)")}
     if "origin_year" not in cols:
         conn.execute("ALTER TABLE cork_blanks ADD COLUMN origin_year INTEGER DEFAULT 2024")
+    tank_cols = {r[1] for r in conn.execute("PRAGMA table_info(float_tanks)")}
+    if "level_line_mm" not in tank_cols:
+        conn.execute(
+            "ALTER TABLE float_tanks ADD COLUMN level_line_mm REAL NOT NULL DEFAULT 1500.0"
+        )
+        conn.execute(
+            """
+            UPDATE float_tanks SET level_line_mm = CASE tank_code
+              WHEN 'FT-A1' THEN 1400.0
+              WHEN 'FT-B2' THEN 1600.0
+              WHEN 'FT-C3' THEN 1800.0
+              ELSE 1500.0 END
+            """
+        )
 
 
 def apply_schema(conn: sqlite3.Connection) -> None:

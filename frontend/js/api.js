@@ -28,9 +28,19 @@ const CorkApi = {
   registerBlank(body) { return this.json('/api/blanks', { method: 'POST', body: JSON.stringify(body) }); },
   readyBlank(id) { return this.json(`/api/blanks/${id}/ready`, { method: 'POST' }); },
   tanks() { return this.json('/api/tanks'); },
+  runs() { return this.json('/api/float/runs'); },
   floatRun(body) { return this.json('/api/float/runs', { method: 'POST', body: JSON.stringify(body) }); },
   sealDraft(body) { return this.json('/api/float/seals', { method: 'POST', body: JSON.stringify(body) }); },
   sealFinal(id) { return this.json(`/api/float/seals/${id}/finalize`, { method: 'POST' }); },
+  // corkfloat-01 液位闸与唯一正式密度写路径
+  levelStatus(runId) { return this.json(`/api/float/level/status?run_id=${encodeURIComponent(runId)}`); },
+  levelProof(body) { return this.json('/api/float/level/proof', { method: 'POST', body: JSON.stringify(body) }); },
+  levelCurve(runId) { return this.json(`/api/float/level/curve?run_id=${encodeURIComponent(runId)}`); },
+  curveClose(body) { return this.json('/api/float/level/curves/close', { method: 'POST', body: JSON.stringify(body) }); },
+  densityPoint(body) { return this.json('/api/float/density-points', { method: 'POST', body: JSON.stringify(body) }); },
+  cfMirages() { return this.json('/api/cf01/mirages'); },
+  cfRedLights() { return this.json('/api/cf01/red-lights'); },
+  locks() { return this.json('/api/locks'); },
   picks(blankId) {
     const q = blankId ? `?blank_id=${blankId}` : '';
     return this.json('/api/aperture/picks' + q);

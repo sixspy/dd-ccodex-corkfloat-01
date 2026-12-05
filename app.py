@@ -13,19 +13,23 @@ from pydantic import BaseModel, Field
 from backend import (
     aperture_flow,
     blank_flow,
+    cf01,
     cork_ref,
     density_stub,
+    float_level,
     float_seal_flow,
     identity,
+    level_curve,
     mutex,
     optic_stub,
+    policy,
     reports_svc,
     ship_flow,
     stack_flow,
     steam_flow,
     store,
 )
-from backend.db import bootstrap
+from backend.db import bootstrap, connect, db_path
 from backend.rules import RuleError
 
 ROOT = Path(__file__).resolve().parent
@@ -243,7 +247,159 @@ def api_seal_final(
     x_token: str | None = Header(None),
 ):
     u = _user(authorization, x_token, write=True)
-    return {"ok": True, "item": float_seal_flow.finalize_seal(conn(), seal_id, u["username"])}
+    # 正式晋级走独立短连接：液位密度互斥段 + 共事务在并发请求下也安全
+    c = connect(db_path())
+    try:
+        item = float_seal_flow.finalize_seal(c, seal_id, u["username"])
+        return {"ok": True, "item": item}
+    finally:
+        c.close()
+
+
+@app.get("/api/float/runs")
+def api_list_runs(
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    _user(authorization, x_token)
+    return {"ok": True, "items": float_seal_flow.list_runs(conn())}
+
+
+class LevelProofBody(BaseModel):
+    run_id: int
+    level_mm: float
+    line_mm: float | None = None
+    source: str = "manual"
+    note: str = ""
+
+
+@app.get("/api/float/level/status")
+def api_level_status(
+    run_id: int,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    _user(authorization, x_token)
+    c = conn()
+    data = float_level.level_status(c, run_id)
+    data["gate"] = policy.density_gate_snapshot(c, run_id=run_id)
+    return {"ok": True, "data": data}
+
+
+@app.post("/api/float/level/proof")
+def api_level_proof(
+    body: LevelProofBody,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    u = _user(authorization, x_token, write=True)
+    item = float_level.issue_level_proof(
+        conn(),
+        run_id=body.run_id,
+        level_mm=body.level_mm,
+        line_mm=body.line_mm,
+        source=body.source,
+        operator=u["username"],
+        note=body.note,
+    )
+    return {"ok": True, "item": item}
+
+
+@app.get("/api/float/level/curve")
+def api_level_curve(
+    run_id: int,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    _user(authorization, x_token)
+    c = conn()
+    curve = c.execute(
+        "SELECT * FROM float_level_curves WHERE run_id=? ORDER BY id DESC LIMIT 1", (run_id,)
+    ).fetchone()
+    return {
+        "ok": True,
+        "data": {
+            "points": level_curve.curve_points(c, run_id),
+            "curve": dict(curve) if curve else None,
+        },
+    }
+
+
+class CurveCloseBody(BaseModel):
+    run_id: int
+    curve_code: str = ""
+    note: str = ""
+
+
+@app.post("/api/float/level/curves/close")
+def api_curve_close(
+    body: CurveCloseBody,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    u = _user(authorization, x_token, write=True)
+    item = level_curve.close_curve(
+        conn(),
+        run_id=body.run_id,
+        curve_code=body.curve_code or None,
+        closed_by=u["username"],
+        note=body.note,
+    )
+    return {"ok": True, "item": item}
+
+
+class DensityPointBody(BaseModel):
+    seal_code: str
+    run_id: int
+    measured_rd: float
+    density_grade: str
+    note: str = ""
+    level_mm: float | None = None
+    line_mm: float | None = None
+
+
+@app.post("/api/float/density-points")
+def api_density_point(
+    body: DensityPointBody,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    u = _user(authorization, x_token, write=True)
+    # corkfloat-01 唯一正式密度写路径：独立短连接承载互斥段与共事务
+    c = connect(db_path())
+    try:
+        item = float_seal_flow.record_formal_density_point(
+            c,
+            seal_code=body.seal_code,
+            run_id=body.run_id,
+            measured_rd=body.measured_rd,
+            density_grade=body.density_grade,
+            operator=u["username"],
+            note=body.note,
+            level_mm=body.level_mm,
+            line_mm=body.line_mm,
+        )
+        return {"ok": True, "item": item}
+    finally:
+        c.close()
+
+
+@app.get("/api/cf01/mirages")
+def api_cf01_mirages(
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    _user(authorization, x_token)
+    return {"ok": True, "items": policy.scan_mirages(conn())}
+
+
+@app.get("/api/cf01/red-lights")
+def api_cf01_red_lights(
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    _user(authorization, x_token)
+    return {"ok": True, "items": cf01.list_red_lights(conn())}
 
 
 @app.get("/api/float/seals")
